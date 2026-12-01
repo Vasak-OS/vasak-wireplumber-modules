@@ -284,6 +284,27 @@ al_morir_el_cliente (gpointer datos, GObject *muerto)
 }
 
 /*
+ * Falla cerrado: deja al cliente sin cámara adjuntando el gestor
+ * deny-by-default y marcándolo NEGADA. Es el camino de los early-return por
+ * error o identidad desconocida —donde no hay a quién preguntarle—, y también
+ * el primer paso del camino normal antes de preguntar. Sin esto, no adjuntar
+ * el gestor deja valer el acceso por omisión de WirePlumber, que en
+ * `pipewire-0-priv` concede la cámara: no decidir termina concediendo.
+ */
+static void
+negar_cliente (VasakPermisosMedios *self, WpEvent *evento, WpClient *cliente)
+{
+  GValue valor = G_VALUE_INIT;
+  g_value_init (&valor, G_TYPE_OBJECT);
+  g_value_set_object (&valor, self->gestor);
+  wp_event_set_data (evento, "permission-manager", &valor);
+  g_value_unset (&valor);
+
+  if (vasak_medios_decisiones_marcar_negada (self->decisiones, cliente))
+    g_object_weak_ref (G_OBJECT (cliente), al_morir_el_cliente, self);
+}
+
+/*
  * Corre en cada `select-access`, o sea una vez por cliente que se conecta.
  *
  * El closure recibe **un solo** parametro, el evento, mas el `user_data` que
@@ -302,10 +323,16 @@ al_seleccionar_acceso (WpEvent *evento, gpointer datos)
   if (cliente == NULL)
     return;
 
+  VasakPermisosMedios *self = datos;
+
   g_autoptr (WpProperties) props = wp_pipewire_object_get_properties (
       WP_PIPEWIRE_OBJECT (cliente));
-  if (props == NULL)
+  if (props == NULL) {
+    /* Cliente sin propiedades: no se lo puede identificar. Se niega. */
+    wp_info_object (cliente, "cliente sin propiedades: se niega");
+    negar_cliente (self, evento, cliente);
     return;
+  }
 
   const gchar *socket = wp_properties_get (props, "pipewire.sec.socket");
   const gchar *nombre = wp_properties_get (props, "application.name");
@@ -329,16 +356,15 @@ al_seleccionar_acceso (WpEvent *evento, gpointer datos)
   guint64 inicio = 0;
 
   if (!vasak_medios_inicio_del_proceso (pid, &inicio)) {
-    /* El proceso se fue entre que conectó y que llegamos acá. Cuando esto
-     * niegue de verdad, esto tiene que ser una negación y no un permiso. */
+    /* No se pudo fijar la identidad: el proceso se fue entre que conectó y que
+     * llegamos acá, o alguien lo mató para ganarle la carrera al hook mientras
+     * otro proceso mantiene el fd. Se niega: sin identidad no hay permiso. */
     wp_info_object (cliente,
-                    "no se pudo fijar la identidad de '%s' (pid %d): el "
-                    "proceso ya no está",
+                    "no se pudo fijar la identidad de '%s' (pid %d): se niega",
                     nombre ? nombre : "?", (int) pid);
+    negar_cliente (self, evento, cliente);
     return;
   }
-
-  VasakPermisosMedios *self = datos;
 
   /* Si otro ya decidió por este cliente —la configuración, o el portal— lo
    * suyo vale. El del portal es el camino que pregunta, y pisarlo dejaría a
@@ -357,21 +383,7 @@ al_seleccionar_acceso (WpEvent *evento, gpointer datos)
    * Al revés —preguntar primero y adjuntar después— dejaría una ventana con
    * la cámara abierta, que es exactamente la carrera que ya tiene WirePlumber
    * y que no hay por qué agrandar. */
-  GValue valor = G_VALUE_INIT;
-  g_value_init (&valor, G_TYPE_OBJECT);
-  g_value_set_object (&valor, self->gestor);
-  wp_event_set_data (evento, "permission-manager", &valor);
-  g_value_unset (&valor);
-
-  /* Entra en la tabla ya negado, y se engancha su muerte para que la entrada
-   * no le sobreviva. Las dos cosas acá y no al contestar: entre que se
-   * pregunta y que llega la respuesta el cliente puede irse.
-   *
-   * El enganche va con el `TRUE` que devuelve `marcar_negada()`, que es la
-   * misma pregunta que hacía el `contains` de antes pero vivida adentro: sólo
-   * se engancha la referencia débil la primera vez. */
-  if (vasak_medios_decisiones_marcar_negada (self->decisiones, cliente))
-    g_object_weak_ref (G_OBJECT (cliente), al_morir_el_cliente, self);
+  negar_cliente (self, evento, cliente);
 
   preguntar_por (self, cliente, nombre, pid, inicio);
 }
