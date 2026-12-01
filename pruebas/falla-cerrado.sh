@@ -46,12 +46,18 @@ fi
 # Desde la línea que abre la condición hasta el primer `return` de esa rama
 # (inclusive, y también si es inline como `if (x) return;`): ahí tiene que haber
 # una llamada a cerrar_acceso. Se corta en ese `return`, así una llamada
-# posterior y ajena no hace pasar la prueba.
+# posterior y ajena no hace pasar la prueba; en esa misma línea sólo cuenta lo que
+# está antes del `return` (`if (x) return; cerrar_acceso (...)` es código muerto).
 niega_antes_de_salir () {
     awk -v pat="$1" '
         index($0, pat) { dentro = 1 }
-        dentro { print }
-        dentro && /(^|[^[:alnum:]_])return([^[:alnum:]_]|$)/ { exit }
+        dentro {
+            if (match($0, /(^|[^[:alnum:]_])return([^[:alnum:]_]|$)/)) {
+                print substr($0, 1, RSTART)
+                exit
+            }
+            print
+        }
     ' <<<"$cuerpo" | grep -qE '(^|[^[:alnum:]_])cerrar_acceso \('
 }
 
