@@ -28,3 +28,7 @@ test('sin-camino-de-dialogo', find_program('sin-camino-de-dialogo.sh'))
 
 # Que el módulo viaje apagado y que el fragmento que lo declara se instale.
 test('viene-encendido', find_program('viene-encendido.sh'))
+
+# Que el gate falle cerrado: ninguna salida por error o identidad desconocida
+# deja al cliente sin negar, porque entonces vale el acceso por omisión.
+test('falla-cerrado', find_program('falla-cerrado.sh'))

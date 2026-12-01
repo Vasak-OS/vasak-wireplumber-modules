@@ -143,12 +143,11 @@ jobs:
   # ── Qué NO es esto ────────────────────────────────────────────────────────
   #
   # No mide nada. Compilar no es ejecutar, y acá no hay ni un PipeWire ni una
-  # sesión: `modulo.c` sigue con 0% de cobertura y va a seguir con 0%, y eso no
-  # lo cambia este trabajo. Por lo tanto no compila con `--coverage`, no sube
-  # ningún informe y no está en ninguna propiedad de Sonar: un trabajo llamado
-  # como la cobertura que reporta 0% sería peor que no tener trabajo, por la
-  # misma razón que el paso de cobertura no deja pasar un informe vacío como si
-  # fuera una medición. Lo que compra es más angosto y es real: **el módulo
+  # sesión: `modulo.c` no se puede cubrir, y este trabajo no lo cambia. Por eso
+  # no compila con `--coverage` ni sube informe, y el paso de Sonar lo saca de
+  # la cobertura (`sonar.coverage.exclusions`) para no medir 0% sobre lo
+  # inmedible: un trabajo llamado como la cobertura que reporta 0% sería peor
+  # que no tener trabajo. Lo que compra es más angosto y es real: **el módulo
   # compila contra la versión de WirePlumber con la que se despacha, en cada PR**,
   # y no sólo cuando alguien empaqueta.
   #
@@ -520,10 +519,15 @@ jobs:
           # no lo alcanza— y se deja igual para que el día que alguien abra
           # `sonar.sources` a `.` no termine con el mismo archivo en las dos.
           #
-          # `modulo.c` no se excluye de la cobertura, y es a propósito. Se
-          # podría, y la puerta quedaría más fácil de cerrar, pero eso sería
-          # comprar un verde midiendo menos: el archivo está sin probar y el
-          # informe tiene que decir que está sin probar.
+          # `modulo.c` y `equalizer/module.c` se excluyen de la **cobertura**
+          # (no del análisis: bugs y smells se siguen midiendo). Son los dos
+          # `shared_module` que incluyen `<wp/wp.h>`; no compilan ni se ejecutan
+          # en el runner de Ubuntu —los compila `compilar-modulo` en un
+          # contenedor de Arch, sin `--coverage`—, así que nunca pueden tener
+          # cobertura y arrastraban la puerta de «código nuevo» a 0% en cada PR
+          # que los tocara. Medir 0% sobre lo inmedible no es información: la
+          # puerta ahora mide lo que sí se ejecuta. El invariante de comportamiento
+          # de `modulo.c` lo cubre `pruebas/falla-cerrado.sh`, que sí corre.
           #
           # El informe va en el formato genérico de Sonar y no en lcov, por lo
           # que dice el paso de cobertura más arriba.
@@ -534,4 +538,5 @@ jobs:
             -Dsonar.tests=pruebas,tests
             -Dsonar.exclusions=**/pruebas/**,**/tests/**,**/build/**
             -Dsonar.test.inclusions=**/pruebas/**,**/tests/**
+            -Dsonar.coverage.exclusions=**/permisos-de-medios/modulo.c,**/equalizer/module.c
             -Dsonar.coverageReportPaths=build/cobertura/coverage.xml
