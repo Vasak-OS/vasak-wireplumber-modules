@@ -12,6 +12,8 @@
 # por omisión de WirePlumber, que en `pipewire-0-priv` concede la cámara: no
 # poder decidir terminaba concediendo (issue #14). `negar_cliente()` adjunta el
 # gestor y marca NEGADA, y tiene que estar antes de cada una de esas salidas.
+# Los caminos de error pasan por `cerrar_acceso()`, que además defiere a quien ya
+# decidió (configuración, portal) y sólo si nadie decidió llama a `negar_cliente()`.
 #
 # Uso: pruebas/falla-cerrado.sh
 set -uo pipefail
@@ -41,23 +43,25 @@ if [[ -z "$cuerpo" ]]; then
     mal "no se encontró al_seleccionar_acceso() en $FUENTE"
 fi
 
-# Desde la línea que abre la condición hasta el primer `return;`: ahí tiene que
-# haber una llamada a negar_cliente.
+# Desde la línea que abre la condición hasta el primer `return` de esa rama
+# (inclusive, y también si es inline como `if (x) return;`): ahí tiene que haber
+# una llamada a cerrar_acceso. Se corta en ese `return`, así una llamada
+# posterior y ajena no hace pasar la prueba.
 niega_antes_de_salir () {
     awk -v pat="$1" '
         index($0, pat) { dentro = 1 }
         dentro { print }
-        dentro && /^[[:space:]]*return;/ { exit }
-    ' <<<"$cuerpo" | grep -qE '^[[:space:]]*negar_cliente \('
+        dentro && /(^|[^[:alnum:]_])return([^[:alnum:]_]|$)/ { exit }
+    ' <<<"$cuerpo" | grep -qE '(^|[^[:alnum:]_])cerrar_acceso \('
 }
 
 while IFS='|' read -r pat que; do
     if [[ -z "$(grep -F -- "$pat" <<<"$cuerpo")" ]]; then
         mal "no se encontró la condición «$que» en al_seleccionar_acceso()"
     elif niega_antes_de_salir "$pat"; then
-        ok "$que: se niega antes de salir"
+        ok "$que: se cierra el acceso antes de salir"
     else
-        mal "$que: sale sin negar y el cliente queda con el acceso por omisión (la cámara abierta)"
+        mal "$que: sale sin cerrar el acceso y el cliente queda con el acceso por omisión (la cámara abierta)"
     fi
 done <<'LISTA'
 vasak_medios_inicio_del_proceso (|no se puede fijar la identidad del proceso
