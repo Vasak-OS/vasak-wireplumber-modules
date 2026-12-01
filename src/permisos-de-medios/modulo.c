@@ -305,6 +305,29 @@ negar_cliente (VasakPermisosMedios *self, WpEvent *evento, WpClient *cliente)
 }
 
 /*
+ * El camino de los early-return por error o identidad desconocida. Falla
+ * cerrado, pero **sin pisar a quien ya decidió**: si la configuración o el
+ * portal pusieron su gestor o su `default-permissions`, ésa es una regla
+ * explícita y vale —pisarla con nuestro gestor, que da `PW_PERM_ALL` salvo
+ * cámara, le devolvería a un cliente permisos (micrófono) que config negaba, y
+ * encima `apply-access` prefiere `default-permissions` y nos ignoraría—. Sólo
+ * cuando nadie decidió adjuntamos el gestor deny-by-default; `find-default-access`
+ * corre después y, al vernos ya puestos, se aparta.
+ */
+static void
+cerrar_acceso (VasakPermisosMedios *self, WpEvent *evento, WpClient *cliente,
+               const gchar *nombre)
+{
+  if (wp_event_get_data (evento, "permission-manager") != NULL ||
+      wp_event_get_data (evento, "default-permissions") != NULL) {
+    wp_debug_object (cliente, "'%s' ya tiene quien decida por él, se respeta",
+                     nombre ? nombre : "?");
+    return;
+  }
+  negar_cliente (self, evento, cliente);
+}
+
+/*
  * Corre en cada `select-access`, o sea una vez por cliente que se conecta.
  *
  * El closure recibe **un solo** parametro, el evento, mas el `user_data` que
@@ -328,9 +351,9 @@ al_seleccionar_acceso (WpEvent *evento, gpointer datos)
   g_autoptr (WpProperties) props = wp_pipewire_object_get_properties (
       WP_PIPEWIRE_OBJECT (cliente));
   if (props == NULL) {
-    /* Cliente sin propiedades: no se lo puede identificar. Se niega. */
-    wp_info_object (cliente, "cliente sin propiedades: se niega");
-    negar_cliente (self, evento, cliente);
+    /* Cliente sin propiedades: no se lo puede identificar. Se cierra. */
+    wp_info_object (cliente, "cliente sin propiedades: se cierra el acceso");
+    cerrar_acceso (self, evento, cliente, NULL);
     return;
   }
 
@@ -360,9 +383,10 @@ al_seleccionar_acceso (WpEvent *evento, gpointer datos)
      * llegamos acá, o alguien lo mató para ganarle la carrera al hook mientras
      * otro proceso mantiene el fd. Se niega: sin identidad no hay permiso. */
     wp_info_object (cliente,
-                    "no se pudo fijar la identidad de '%s' (pid %d): se niega",
+                    "no se pudo fijar la identidad de '%s' (pid %d): se cierra "
+                    "el acceso",
                     nombre ? nombre : "?", (int) pid);
-    negar_cliente (self, evento, cliente);
+    cerrar_acceso (self, evento, cliente, nombre);
     return;
   }
 
